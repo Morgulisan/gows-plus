@@ -6,7 +6,7 @@ on:
       - '*'
 
 env:
-  TARGET_REPO: devlikeapro/gows-plus
+  TARGET_REPO: ${{ github.repository }}
   PROTO_SRC_DIR: proto
 
 jobs:
@@ -65,8 +65,11 @@ jobs:
     name: Publish Release
     needs: [ build-binaries, collect-proto ]
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     env:
       RELEASE_TAG: ${{ github.ref_name }}
+      GH_TOKEN: ${{ github.token }}
 
     steps:
       - name: Download all artifacts
@@ -74,24 +77,7 @@ jobs:
         with:
           path: artifacts
 
-      - name: Setup GitHub CLI
-        env:
-          CLI_GH_TOKEN: ${{ secrets.TARGET_REPO_TOKEN }}
+      - name: Create release with assets
         run: |
-          gh auth login --with-token <<< "$CLI_GH_TOKEN"
-          gh config set prompt disabled
-
-#      - name: Create new release
-#        run: |
-#          gh release create "$RELEASE_TAG" \
-#            --repo "$TARGET_REPO" \
-#            --title "$RELEASE_TAG"
-
-      - name: Upload release assets
-        run: |
-          find artifacts -type f -print0 | while IFS= read -r -d '' file; do
-            gh release upload "$RELEASE_TAG" \
-              --repo "$TARGET_REPO" \
-              --clobber \
-              "$file"
-          done
+          find artifacts -type f -print0 | xargs -0 \
+            gh release create "$RELEASE_TAG" --repo "$TARGET_REPO" --title "$RELEASE_TAG" --notes ""

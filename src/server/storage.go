@@ -137,7 +137,7 @@ func (s *Server) GetChats(ctx context.Context, req *__.GetChatsRequest) (*__.Jso
 	if err != nil {
 		return nil, err
 	}
-	response, err := toJsonList(chats)
+	response, err := toJsonList(withChatSettings(ctx, cli, chats))
 	if err != nil {
 		return nil, fmt.Errorf("error marshaling chats: %w", err)
 	}

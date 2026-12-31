@@ -141,11 +141,14 @@ func (gows *GoWS) PopulateContextInfoWithReply(info *waE2E.ContextInfo, replyToI
 		return info, err
 	}
 
+	if msg == nil || msg.Message == nil || msg.Message.Message == nil || msg.Info.ID == "" || msg.Info.Sender.IsEmpty() {
+		return info, errors.New("reply target is missing or incomplete")
+	}
 	if info == nil {
 		info = &waE2E.ContextInfo{}
 	}
 
-	quoted := msg.Message.Message
+	quoted := proto.CloneOf(msg.Message.Message)
 	quoted.MessageContextInfo = nil
 	info.StanzaID = proto.String(msg.Info.ID)
 	info.Participant = proto.String(msg.Info.Sender.ToNonAD().String())

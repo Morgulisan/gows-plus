@@ -13,11 +13,10 @@ import (
 // mutedForever is reported as MutedUntil for chats that are muted without an end
 const mutedForever int64 = -1
 
-// chatWithSettings adds the settings that whatsmeow already keeps
-// from the app state (whatsmeow_chat_settings), so nothing extra is stored.
+// Omit unknown archive state rather than treating an old boolean as proof.
 type chatWithSettings struct {
 	*storage.StoredChat
-	Archived bool
+	Archived *bool `json:"Archived,omitempty"`
 	Pinned   bool
 	// MutedUntil is unix seconds, 0 - not muted, -1 - muted forever
 	MutedUntil int64
@@ -30,7 +29,7 @@ type chatSettingsReader interface {
 type altJIDFunc func(ctx context.Context, jid types.JID) (types.JID, error)
 
 func withChatSettings(ctx context.Context, cli *gows.GoWS, chats []*storage.StoredChat) []any {
-	return addChatSettings(ctx, cli.Log, cli.Store.ChatSettings, cli.Store.GetAltJID, chats)
+	return addChatSettings(ctx, cli.Log, cli.Store.ChatSettings, cli.Store.GetAltJID, cli.EffectiveArchive, chats)
 }
 
 func addChatSettings(
@@ -38,20 +37,30 @@ func addChatSettings(
 	log waLog.Logger,
 	reader chatSettingsReader,
 	altJID altJIDFunc,
+	archive func(context.Context, []types.JID, bool) (*bool, error),
 	chats []*storage.StoredChat,
 ) []any {
 	result := make([]any, len(chats))
 	for i, chat := range chats {
-		settings, err := findChatSettings(ctx, reader, altJID, chat.Jid)
+		jids, err := chatAliases(ctx, altJID, chat.Jid)
+		var settings types.LocalChatSettings
+		if err == nil {
+			settings, err = findChatSettings(ctx, reader, jids)
+		}
 		if err != nil {
 			// Leave the fields out instead of reporting wrong values
 			log.Warnf("Failed to get chat settings for %s: %v", chat.Jid, err)
 			result[i] = chat
 			continue
 		}
+		archived, err := archive(ctx, jids, settings.Archived)
+		if err != nil {
+			log.Warnf("Failed to check archive range for %s: %v", chat.Jid, err)
+			archived = nil
+		}
 		result[i] = &chatWithSettings{
 			StoredChat: chat,
-			Archived:   settings.Archived,
+			Archived:   archived,
 			Pinned:     settings.Pinned,
 			MutedUntil: toMutedUntil(settings),
 		}
@@ -59,23 +68,26 @@ func addChatSettings(
 	return result
 }
 
-// findChatSettings looks the chat up by both its LID and phone number,
-// because the app state can refer to the chat by either of them.
-func findChatSettings(ctx context.Context, reader chatSettingsReader, altJID altJIDFunc, jid types.JID) (types.LocalChatSettings, error) {
+// chatAliases returns the authoritative LID first and the legacy PN second.
+func chatAliases(ctx context.Context, altJID altJIDFunc, jid types.JID) ([]types.JID, error) {
 	jids := []types.JID{jid}
 	if jid.Server == types.DefaultUserServer || jid.Server == types.HiddenUserServer {
 		alt, err := altJID(ctx, jid)
 		if err != nil {
-			return types.LocalChatSettings{}, err
+			return nil, err
 		}
 		switch {
 		case alt.IsEmpty():
-		case alt.Server == types.HiddenUserServer:
+		case jid.Server == types.DefaultUserServer && alt.Server == types.HiddenUserServer:
 			jids = []types.JID{alt, jid}
-		default:
+		case jid.Server == types.HiddenUserServer && alt.Server == types.DefaultUserServer:
 			jids = append(jids, alt)
 		}
 	}
+	return jids, nil
+}
+
+func findChatSettings(ctx context.Context, reader chatSettingsReader, jids []types.JID) (types.LocalChatSettings, error) {
 	for _, candidate := range jids {
 		settings, err := reader.GetChatSettings(ctx, candidate)
 		if err != nil || settings.Found {

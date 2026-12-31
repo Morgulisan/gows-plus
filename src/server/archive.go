@@ -8,6 +8,7 @@ import (
 	"github.com/devlikeapro/gows/gows"
 	"github.com/devlikeapro/gows/proto"
 	"github.com/devlikeapro/gows/storage"
+	"go.mau.fi/whatsmeow/appstate"
 	"go.mau.fi/whatsmeow/types"
 )
 
@@ -22,27 +23,33 @@ func (s *Server) ArchiveChat(ctx context.Context, req *__.ChatArchiveRequest) (*
 		return nil, err
 	}
 
-	// The app state action refers to the last message of the chat
-	messages, err := cli.Storage.Messages.GetChatMessages(
-		jid,
-		storage.MessageFilter{},
-		storage.Pagination{Limit: 1, Offset: 0},
-		true,
-	)
+	patch, err := archivePatch(ctx, cli.Storage.Messages, cli.Store.GetAltJID, jid, req.GetArchive(), time.Now())
 	if err != nil {
-		return nil, fmt.Errorf("failed to fetch last message for %s: %w", jid, err)
+		return nil, err
 	}
-
-	var last *types.MessageInfo
-	if len(messages) > 0 && messages[0] != nil {
-		last = &messages[0].Info
-	} else {
-		cli.Log.Warnf("ArchiveChat: no messages found for %s", jid)
-	}
-
-	patch := gows.BuildChatArchive(jid, req.GetArchive(), last, time.Now())
 	if err = cli.SendAppState(ctx, patch); err != nil {
 		return nil, err
 	}
 	return &__.Empty{}, nil
+}
+
+// Use the same preferred index as the settings reader. BuildArchive uses the
+// supplied JID verbatim for both the archive and the implicit unpin action.
+func archivePatch(ctx context.Context, messages storage.MessageStorage, alt altJIDFunc, jid types.JID, archive bool, now time.Time) (appstate.PatchInfo, error) {
+	jids, err := chatAliases(ctx, alt, jid.ToNonAD())
+	if err != nil {
+		return appstate.PatchInfo{}, fmt.Errorf("resolve archive chat: %w", err)
+	}
+	target := jids[0]
+	// SQL storage already filters is_real and orders the merged history by
+	// timestamp. Groups and unmapped IDs must not trigger a reverse PN lookup.
+	latest, err := messages.GetChatMessages(target, storage.MessageFilter{}, storage.Pagination{Limit: 1}, len(jids) > 1)
+	if err != nil {
+		return appstate.PatchInfo{}, fmt.Errorf("fetch archive message: %w", err)
+	}
+	var last *types.MessageInfo
+	if len(latest) > 0 && latest[0] != nil && latest[0].Message != nil {
+		last = &latest[0].Info
+	}
+	return gows.BuildChatArchive(target, archive, last, now), nil
 }

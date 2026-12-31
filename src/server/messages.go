@@ -44,6 +44,19 @@ func parseParticipantJIDs(participants []string) ([]types.JID, error) {
 	return jids, nil
 }
 
+// A requested quote is part of the message, not a best-effort enrichment.
+// A missing/deleted original must never silently turn a reply into a new post.
+func replyTargetError(err error) error {
+	switch {
+	case errors.Is(err, storage.ErrNotFound):
+		return status.Error(codes.NotFound, "reply target not found")
+	case errors.Is(err, storage.ErrStorageDisabled):
+		return status.Error(codes.FailedPrecondition, "message storage is disabled; cannot quote reply target")
+	default:
+		return fmt.Errorf("cannot load reply target: %w", err)
+	}
+}
+
 func (s *Server) SendMessage(ctx context.Context, req *__.MessageRequest) (*__.MessageResponse, error) {
 	cli, err := s.Sm.Get(req.GetSession().GetId())
 	if err != nil {
@@ -72,7 +85,7 @@ func (s *Server) SendMessage(ctx context.Context, req *__.MessageRequest) (*__.M
 	if req.ReplyTo != "" {
 		contextInfo, err = cli.PopulateContextInfoWithReply(contextInfo, req.ReplyTo)
 		if err != nil {
-			cli.Log.Warnf("Failed to get message for reply: %v", err)
+			return nil, replyTargetError(err)
 		}
 	}
 
@@ -800,7 +813,7 @@ func (s *Server) SendButtonReply(ctx context.Context, req *__.ButtonReplyRequest
 
 	contextInfo, err := cli.PopulateContextInfoWithReply(nil, req.ReplyTo)
 	if err != nil {
-		cli.Log.Warnf("Failed to get message for reply: %v", err)
+		return nil, replyTargetError(err)
 	}
 
 	message := &waE2E.Message{

@@ -48,6 +48,7 @@ type GoWS struct {
 	// (connect and the FetchReachoutTimelock RPC bypass it).
 	timelockFetchMu   sync.Mutex
 	timelockFetchLast time.Time
+	archives          *archiveCache
 }
 
 func (gows *GoWS) reissueEvent(event interface{}) {
@@ -161,6 +162,7 @@ func (gows *GoWS) enrichAltJIDs(msg *events.Message) {
 }
 
 func (gows *GoWS) handleEvent(event interface{}) {
+	gows.handleArchiveEvent(event)
 	// before storage and reissue read the event concurrently
 	normalizeStatusIDs(event)
 	go gows.reissueEvent(event)
@@ -434,6 +436,12 @@ func BuildSession(
 		sync.Once{},
 		sync.Mutex{},
 		time.Time{},
+		nil,
+	}
+	if storageCfg.Messages && storageCfg.Chats {
+		if err := gows.initArchives(); err != nil {
+			gows.Log.Warnf("Could not load archive metadata: %v", err)
+		}
 	}
 	gows.Storage = BuildStorage(container, gows, storageCfg)
 	gows.storageEventHandler = &StorageEventHandler{

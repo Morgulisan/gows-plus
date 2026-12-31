@@ -62,3 +62,20 @@ func TestBuildChatArchive_GroupHasParticipantWithoutDevice(t *testing.T) {
 	key := patch.Mutations[0].Value.GetArchiveChatAction().GetMessageRange().GetMessages()[0].GetKey()
 	assert.Equal(t, "4915100000000@s.whatsapp.net", key.GetParticipant())
 }
+
+func TestBuildChatArchive_OwnGroupMessageAndMissingParticipant(t *testing.T) {
+	group := types.NewJID("100", types.GroupServer)
+	last := &types.MessageInfo{
+		MessageSource: types.MessageSource{Chat: group, Sender: types.NewJID("123", types.HiddenUserServer), IsGroup: true, IsFromMe: true},
+		ID:            "SENT", Timestamp: time.Unix(1234, 0),
+	}
+	patch := BuildChatArchive(group, true, last, time.Now())
+	key := patch.Mutations[0].Value.GetArchiveChatAction().GetMessageRange().Messages[0].Key
+	require.True(t, key.GetFromMe())
+	require.Nil(t, key.Participant)
+	last.IsFromMe, last.Sender = false, types.EmptyJID
+	patch = BuildChatArchive(group, true, last, time.Now())
+	r := patch.Mutations[0].Value.GetArchiveChatAction().GetMessageRange()
+	require.Empty(t, r.Messages)
+	require.EqualValues(t, 1234, r.GetLastMessageTimestamp())
+}

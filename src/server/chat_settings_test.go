@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/devlikeapro/gows/gows"
 	"github.com/devlikeapro/gows/storage"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -44,7 +45,7 @@ func testAltJID(_ context.Context, jid types.JID) (types.JID, error) {
 
 func chatFields(t *testing.T, reader chatSettingsReader, jid types.JID) map[string]any {
 	chats := []*storage.StoredChat{{Jid: jid, Name: "Test"}}
-	data, err := json.Marshal(addChatSettings(context.Background(), waLog.Noop, reader, testAltJID, chats)[0])
+	data, err := json.Marshal(addChatSettings(context.Background(), waLog.Noop, reader, testAltJID, (&gows.GoWS{}).EffectiveArchive, chats)[0])
 	require.NoError(t, err)
 	var fields map[string]any
 	require.NoError(t, json.Unmarshal(data, &fields))
@@ -90,4 +91,18 @@ func TestAddChatSettings_LeavesFieldsOutOnError(t *testing.T) {
 	fields := chatFields(t, brokenSettings{}, testPN)
 	assert.NotContains(t, fields, "Archived")
 	assert.NotContains(t, fields, "MutedUntil")
+}
+
+func TestAddChatSettings_OmitsUnknownArchiveButKeepsOtherFields(t *testing.T) {
+	reader := fakeSettings{testLID: {Found: true, Archived: true, Pinned: true}}
+	unknown := func(_ context.Context, aliases []types.JID, raw bool) (*bool, error) {
+		require.Equal(t, []types.JID{testLID, testPN}, aliases)
+		require.True(t, raw)
+		return nil, nil
+	}
+	items := addChatSettings(context.Background(), waLog.Noop, reader, testAltJID, unknown, []*storage.StoredChat{{Jid: testPN}})
+	data, err := json.Marshal(items[0])
+	require.NoError(t, err)
+	require.NotContains(t, string(data), `"Archived"`)
+	require.Contains(t, string(data), `"Pinned":true`)
 }

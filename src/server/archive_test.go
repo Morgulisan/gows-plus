@@ -39,22 +39,30 @@ func TestArchivePatchMergedHistory(t *testing.T) {
 	for _, input := range []types.JID{testPN, testLID} {
 		patch, err := archivePatch(ctx, messages, testAltJID, input, true, time.Unix(500, 0))
 		require.NoError(t, err)
+		// Archive + unpin for the LID first, then the same pair for the PN.
+		require.Len(t, patch.Mutations, 4)
 		require.Equal(t, []string{appstate.IndexArchive, testLID.String()}, patch.Mutations[0].Index)
 		require.Equal(t, testLID.String(), patch.Mutations[1].Index[1])
-		r := patch.Mutations[0].Value.GetArchiveChatAction().GetMessageRange()
-		require.EqualValues(t, 110, r.GetLastMessageTimestamp())
-		require.Len(t, r.GetMessages(), 1)
-		require.Equal(t, "received", r.Messages[0].Key.GetID())
-		require.Equal(t, testLID.String(), r.Messages[0].Key.GetRemoteJID())
+		require.Equal(t, []string{appstate.IndexArchive, testPN.String()}, patch.Mutations[2].Index)
+		require.Equal(t, testPN.String(), patch.Mutations[3].Index[1])
+		for i, chat := range map[int]types.JID{0: testLID, 2: testPN} {
+			r := patch.Mutations[i].Value.GetArchiveChatAction().GetMessageRange()
+			require.EqualValues(t, 110, r.GetLastMessageTimestamp())
+			require.Len(t, r.GetMessages(), 1)
+			require.Equal(t, "received", r.Messages[0].Key.GetID())
+			require.Equal(t, chat.String(), r.Messages[0].Key.GetRemoteJID())
+		}
 	}
 	put(testPN, "latest-sent", 130, true, true)
 	patch, err := archivePatch(ctx, messages, testAltJID, testLID, false, time.Now())
 	require.NoError(t, err)
-	require.Len(t, patch.Mutations, 1)
+	require.Len(t, patch.Mutations, 2)
+	require.Equal(t, testPN.String(), patch.Mutations[1].Index[1])
 	key := patch.Mutations[0].Value.GetArchiveChatAction().GetMessageRange().Messages[0].Key
 	require.Equal(t, "latest-sent", key.GetID())
 	require.Equal(t, testLID.String(), key.GetRemoteJID())
 	require.True(t, key.GetFromMe())
+	require.Equal(t, testPN.String(), patch.Mutations[1].Value.GetArchiveChatAction().GetMessageRange().Messages[0].Key.GetRemoteJID())
 
 	// A group with the same numeric prefix as a PN is not a direct chat.
 	group := types.NewJID(testPN.User, types.GroupServer)
@@ -62,6 +70,7 @@ func TestArchivePatchMergedHistory(t *testing.T) {
 	put(group, "group-system", 140, false, false)
 	patch, err = archivePatch(ctx, messages, nil, group, true, time.Now())
 	require.NoError(t, err)
+	require.Len(t, patch.Mutations, 2)
 	key = patch.Mutations[0].Value.GetArchiveChatAction().GetMessageRange().Messages[0].Key
 	require.Equal(t, "group-real", key.GetID())
 	require.Equal(t, testLID.String(), key.GetParticipant())

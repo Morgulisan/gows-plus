@@ -131,7 +131,7 @@ func (s *Server) AddChatLabel(ctx context.Context, req *__.ChatLabelRequest) (*_
 	}
 	jid, err := types.ParseJID(req.ChatId)
 	patch := appstate.BuildLabelChat(jid, req.LabelId, true)
-	err = cli.SendAppState(ctx, patch)
+	err = cli.SendOwnAppState(ctx, patch)
 	if err != nil {
 		return nil, fmt.Errorf("error adding label to chat: %w", err)
 	}
@@ -145,7 +145,7 @@ func (s *Server) RemoveChatLabel(ctx context.Context, req *__.ChatLabelRequest) 
 	}
 	jid, err := types.ParseJID(req.ChatId)
 	patch := appstate.BuildLabelChat(jid, req.LabelId, false)
-	err = cli.SendAppState(ctx, patch)
+	err = cli.SendOwnAppState(ctx, patch)
 	if err != nil {
 		return nil, fmt.Errorf("error removing label from chat: %w", err)
 	}

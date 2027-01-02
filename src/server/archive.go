@@ -23,31 +23,45 @@ func (s *Server) ArchiveChat(ctx context.Context, req *__.ChatArchiveRequest) (*
 		return nil, err
 	}
 
-	patch, err := archivePatch(ctx, cli.Storage.Messages, cli.Store.GetAltJID, jid, req.GetArchive(), time.Now())
+	patch, err := archivePatch(ctx, cli.Storage.Messages, cli.Store.GetAltJID, cli.PreferredChatIndex, jid, req.GetArchive(), time.Now())
 	if err != nil {
 		return nil, err
 	}
-	if err = cli.SendAppState(ctx, patch); err != nil {
+	if err = cli.SendOwnAppState(ctx, patch); err != nil {
 		return nil, err
 	}
 	return &__.Empty{}, nil
 }
 
-// Phones migrate chats from PN to LID at different times, so the preferred
-// index alone is not reliable: a chat still keyed by PN on the phone ignores a
-// LID-only mutation (and vice versa). Write the action under every known alias
-// of a direct chat; the message range key uses the same JID as its index.
-// BuildArchive uses the supplied JID verbatim for both the archive and the
-// implicit unpin action.
-func archivePatch(ctx context.Context, messages storage.MessageStorage, alt altJIDFunc, jid types.JID, archive bool, now time.Time) (appstate.PatchInfo, error) {
-	jids, err := chatAliases(ctx, alt, jid.ToNonAD())
+// preferredIndexFunc returns the alias the phone last used for a direct chat.
+type preferredIndexFunc func(ctx context.Context, aliases []types.JID) (types.JID, bool, error)
+
+// Phones migrate chats from PN to LID at different times and ignore a mutation
+// under the index they do not use. Like the official clients, write a single
+// index when the phone's choice is known (learned from its own app state
+// mutations). Only when it is unknown, write the action under every known
+// alias of a direct chat. The message range key always uses the same JID as
+// its index. BuildArchive uses the supplied JID verbatim for both the archive
+// and the implicit unpin action.
+func archivePatch(ctx context.Context, messages storage.MessageStorage, alt altJIDFunc, preferred preferredIndexFunc, jid types.JID, archive bool, now time.Time) (appstate.PatchInfo, error) {
+	aliases, err := chatAliases(ctx, alt, jid.ToNonAD())
 	if err != nil {
 		return appstate.PatchInfo{}, fmt.Errorf("resolve archive chat: %w", err)
+	}
+	jids := aliases
+	if len(aliases) > 1 && preferred != nil {
+		choice, ok, err := preferred(ctx, aliases)
+		if err != nil {
+			return appstate.PatchInfo{}, fmt.Errorf("resolve archive index: %w", err)
+		}
+		if ok {
+			jids = []types.JID{choice}
+		}
 	}
 	target := jids[0]
 	// SQL storage already filters is_real and orders the merged history by
 	// timestamp. Groups and unmapped IDs must not trigger a reverse PN lookup.
-	latest, err := messages.GetChatMessages(target, storage.MessageFilter{}, storage.Pagination{Limit: 1}, len(jids) > 1)
+	latest, err := messages.GetChatMessages(target, storage.MessageFilter{}, storage.Pagination{Limit: 1}, len(aliases) > 1)
 	if err != nil {
 		return appstate.PatchInfo{}, fmt.Errorf("fetch archive message: %w", err)
 	}

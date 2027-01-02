@@ -117,7 +117,7 @@ func (s *Server) MarkChatUnread(ctx context.Context, req *__.ChatUnreadRequest) 
 	}
 
 	patch := gows.BuildChatUnread(jid, req.GetRead(), lastKeys, lastMessageTimestamp)
-	if err = cli.SendAppState(ctx, patch); err != nil {
+	if err = cli.SendOwnAppState(ctx, patch); err != nil {
 		return nil, err
 	}
 	return &__.Empty{}, nil

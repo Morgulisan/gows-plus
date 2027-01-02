@@ -49,6 +49,9 @@ type GoWS struct {
 	timelockFetchMu   sync.Mutex
 	timelockFetchLast time.Time
 	archives          *archiveCache
+	// chatIndexes is true once the chat index tables exist (see chat_index.go).
+	chatIndexes  bool
+	appStateBoot sync.Once
 }
 
 func (gows *GoWS) reissueEvent(event interface{}) {
@@ -162,7 +165,11 @@ func (gows *GoWS) enrichAltJIDs(msg *events.Message) {
 }
 
 func (gows *GoWS) handleEvent(event interface{}) {
+	if _, ok := event.(*events.Connected); ok {
+		gows.appStateBoot.Do(func() { go gows.bootstrapAppState() })
+	}
 	gows.handleArchiveEvent(event)
+	gows.handleChatIndexEvent(event)
 	// before storage and reissue read the event concurrently
 	normalizeStatusIDs(event)
 	go gows.reissueEvent(event)
@@ -437,7 +444,10 @@ func BuildSession(
 		sync.Mutex{},
 		time.Time{},
 		nil,
+		false,
+		sync.Once{},
 	}
+	gows.initChatIndexes()
 	if storageCfg.Messages && storageCfg.Chats {
 		if err := gows.initArchives(); err != nil {
 			gows.Log.Warnf("Could not load archive metadata: %v", err)

@@ -33,8 +33,12 @@ func (s *Server) ArchiveChat(ctx context.Context, req *__.ChatArchiveRequest) (*
 	return &__.Empty{}, nil
 }
 
-// Use the same preferred index as the settings reader. BuildArchive uses the
-// supplied JID verbatim for both the archive and the implicit unpin action.
+// Phones migrate chats from PN to LID at different times, so the preferred
+// index alone is not reliable: a chat still keyed by PN on the phone ignores a
+// LID-only mutation (and vice versa). Write the action under every known alias
+// of a direct chat; the message range key uses the same JID as its index.
+// BuildArchive uses the supplied JID verbatim for both the archive and the
+// implicit unpin action.
 func archivePatch(ctx context.Context, messages storage.MessageStorage, alt altJIDFunc, jid types.JID, archive bool, now time.Time) (appstate.PatchInfo, error) {
 	jids, err := chatAliases(ctx, alt, jid.ToNonAD())
 	if err != nil {
@@ -51,5 +55,9 @@ func archivePatch(ctx context.Context, messages storage.MessageStorage, alt altJ
 	if len(latest) > 0 && latest[0] != nil && latest[0].Message != nil {
 		last = &latest[0].Info
 	}
-	return gows.BuildChatArchive(target, archive, last, now), nil
+	patch := gows.BuildChatArchive(target, archive, last, now)
+	for _, alias := range jids[1:] {
+		patch.Mutations = append(patch.Mutations, gows.BuildChatArchive(alias, archive, last, now).Mutations...)
+	}
+	return patch, nil
 }

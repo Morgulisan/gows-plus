@@ -27,10 +27,9 @@ type archiveState struct {
 }
 
 type archiveCache struct {
-	mu        sync.RWMutex
-	bootstrap sync.Once
-	state     archiveState
-	pending   *archiveState
+	mu      sync.RWMutex
+	state   archiveState
+	pending *archiveState
 }
 
 func (g *GoWS) initArchives() error {
@@ -50,19 +49,22 @@ func (g *GoWS) initArchives() error {
 }
 
 // An existing linked device normally gets only deltas. Ask whatsmeow for one
-// regular_low snapshot on upgrade; a new pairing already gets it automatically.
+// regular_low snapshot on upgrade when the archive cache or the chat index
+// metadata has never seen one; a new pairing already gets it automatically.
 // This collection contains settings, not message history or attachments.
-func (g *GoWS) bootstrapArchives() {
+func (g *GoWS) bootstrapAppState() {
 	select {
 	case <-g.Context.Done():
 		return
 	case <-time.After(5 * time.Second):
 	}
-	c := g.archives
-	c.mu.RLock()
-	complete := c.state.Complete || c.pending != nil
-	c.mu.RUnlock()
-	if complete || !g.IsConnected() {
+	need := g.chatIndexNeedsBootstrap()
+	if c := g.archives; c != nil {
+		c.mu.RLock()
+		need = need || !(c.state.Complete || c.pending != nil)
+		c.mu.RUnlock()
+	}
+	if !need || !g.IsConnected() {
 		return
 	}
 	version, _, err := g.Store.AppState.GetAppStateVersion(g.Context, string(appstate.WAPatchRegularLow))
@@ -111,9 +113,6 @@ func (g *GoWS) handleArchiveEvent(event any) {
 	}
 	var full bool
 	switch e := event.(type) {
-	case *events.Connected:
-		c.bootstrap.Do(func() { go g.bootstrapArchives() })
-		return
 	case *events.Archive:
 		full = e.FromFullSync
 	case *events.UnarchiveChatsSetting:
